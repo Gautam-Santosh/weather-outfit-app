@@ -221,8 +221,8 @@ def recommend():
         weather = get_weather(city)
     except ValueError as e:
         return jsonify({"error": str(e)}), 404
-    except requests.RequestException:
-        return jsonify({"error": "Could not reach the weather service. Try again."}), 502
+    except requests.RequestException as e:
+        return jsonify({"error": f"Could not reach the weather service. Try again. DEBUG: {e}"}), 502
 
     recommendation = get_outfit_recommendation(weather)
     return jsonify({"weather": weather, "recommendation": recommendation})
