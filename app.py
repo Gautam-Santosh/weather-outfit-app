@@ -1,3 +1,5 @@
+import time
+
 import requests
 from flask import Flask, render_template, request, jsonify
 
@@ -5,10 +7,31 @@ app = Flask(__name__)
 
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
+USER_AGENT = "weather-outfit-app/1.0 (https://github.com/Gautam-Santosh/weather-outfit-app)"
+
+_weather_cache = {}
+CACHE_TTL_SECONDS = 300
+
+
+def _get_with_retry(url, params, retries=1, backoff_seconds=2):
+    """Open-Meteo's free tier is shared across many apps and can return 429s
+    under load. One short retry smooths over brief spikes without hammering
+    the API further."""
+    for attempt in range(retries + 1):
+        resp = requests.get(url, params=params, timeout=10, headers={"User-Agent": USER_AGENT})
+        if resp.status_code == 429 and attempt < retries:
+            time.sleep(backoff_seconds)
+            continue
+        return resp
 
 
 def get_weather(city):
-    geo_resp = requests.get(GEOCODE_URL, params={"name": city, "count": 1}, timeout=10)
+    cache_key = city.strip().lower()
+    cached = _weather_cache.get(cache_key)
+    if cached and time.time() - cached[0] < CACHE_TTL_SECONDS:
+        return cached[1]
+
+    geo_resp = _get_with_retry(GEOCODE_URL, {"name": city, "count": 1})
     geo_resp.raise_for_status()
     results = geo_resp.json().get("results")
     if not results:
@@ -17,27 +40,28 @@ def get_weather(city):
     place = results[0]
     label = f"{place['name']}, {place.get('country', '')}".strip(", ")
 
-    weather_resp = requests.get(
+    weather_resp = _get_with_retry(
         WEATHER_URL,
-        params={
+        {
             "latitude": place["latitude"],
             "longitude": place["longitude"],
             "current": "temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,rain",
             "temperature_unit": "celsius",
             "wind_speed_unit": "kmh",
         },
-        timeout=10,
     )
     weather_resp.raise_for_status()
     current = weather_resp.json()["current"]
 
-    return {
+    weather = {
         "location": label,
         "temperature_c": current["temperature_2m"],
         "humidity_pct": current["relative_humidity_2m"],
         "wind_kmh": current["wind_speed_10m"],
         "is_raining": current.get("rain", 0) > 0 or current.get("precipitation", 0) > 0,
     }
+    _weather_cache[cache_key] = (time.time(), weather)
+    return weather
 
 
 def get_outfit_recommendation(weather):
@@ -221,8 +245,8 @@ def recommend():
         weather = get_weather(city)
     except ValueError as e:
         return jsonify({"error": str(e)}), 404
-    except requests.RequestException as e:
-        return jsonify({"error": f"Could not reach the weather service. Try again. DEBUG: {e}"}), 502
+    except requests.RequestException:
+        return jsonify({"error": "The weather service is a bit busy right now — please try again in a minute."}), 503
 
     recommendation = get_outfit_recommendation(weather)
     return jsonify({"weather": weather, "recommendation": recommendation})
