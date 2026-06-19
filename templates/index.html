@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>What to Wear</title>
+<style>
+  body { font-family: Arial, sans-serif; max-width: 600px; margin: 60px auto; text-align: center; }
+  input { padding: 8px; font-size: 16px; width: 200px; }
+  button { padding: 8px 16px; font-size: 16px; cursor: pointer; }
+  #result { margin-top: 30px; text-align: left; }
+  .weather { color: #555; font-size: 14px; margin-bottom: 10px; }
+  .recommendation { line-height: 1.5; }
+  .recommendation p { margin: 0 0 12px 0; }
+  .error { color: #c00; }
+</style>
+</head>
+<body>
+  <h1>What Should I Wear?</h1>
+  <p>Enter a city to get an outfit recommendation based on the current weather.</p>
+  <form id="cityForm">
+    <input type="text" id="city" placeholder="e.g. Tokyo" required>
+    <button type="submit">Get Recommendation</button>
+  </form>
+  <div id="result"></div>
+
+  <script>
+    const form = document.getElementById("cityForm");
+    const result = document.getElementById("result");
+
+    function escapeHtml(str) {
+      const div = document.createElement("div");
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const city = document.getElementById("city").value;
+      result.textContent = "Loading...";
+
+      try {
+        const res = await fetch("/recommend", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ city })
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          result.innerHTML = `<p class="error">${escapeHtml(data.error)}</p>`;
+          return;
+        }
+
+        const w = data.weather;
+        const paragraphs = data.recommendation
+          .split("\n\n")
+          .map(p => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`)
+          .join("");
+
+        result.innerHTML = `
+          <div class="weather">
+            ${escapeHtml(w.location)}: ${w.temperature_c}&deg;C, humidity ${w.humidity_pct}%,
+            wind ${w.wind_kmh} km/h, ${w.is_raining ? "raining" : "no rain"}
+          </div>
+          <div class="recommendation">${paragraphs}</div>
+        `;
+      } catch (err) {
+        result.innerHTML = `<p class="error">Something went wrong. Please try again.</p>`;
+      }
+    });
+  </script>
+</body>
+</html>
